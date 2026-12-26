@@ -1,0 +1,9 @@
+sender/bin/
+sender/obj/
+sender/publish/
+obs-plugin/build_*/
+obs-plugin/release/
+obs-plugin/.cache/
+dist/
+*.user
+.vs/
