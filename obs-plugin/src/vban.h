@@ -21,6 +21,8 @@ inline const int kBytesPerSample[6] = {1, 2, 3, 4, 4, 8};
 
 struct Chunk {
 	std::vector<float> pcm; // intercalado, 1 o 2 canales
+	std::string stream;     // nombre del stream tal como viene en el paquete
+	uint32_t counter = 0;   // contador de trama VBAN
 	uint32_t frames = 0;
 	int channels = 0; // canales de salida (1 = mono, 2 = estéreo)
 	int sample_rate = 0;
@@ -86,6 +88,9 @@ inline bool decode(const uint8_t *buf, int n, const std::string &want, Chunk &ou
 	if (!want.empty() && want != name)
 		return false;
 
+	std::memcpy(&out.counter, buf + 24, 4); // little-endian en x86/x64
+	out.stream = name;
+
 	size_t bps = static_cast<size_t>(kBytesPerSample[dtype]);
 	size_t need = kHeaderSize + static_cast<size_t>(frames) * ch * bps;
 	if (static_cast<size_t>(n) < need)
@@ -107,6 +112,26 @@ inline bool decode(const uint8_t *buf, int n, const std::string &want, Chunk &ou
 		}
 	}
 	return true;
+}
+
+// ---------------------------------------------------------------------------
+// Confirmación de emparejamiento (extensión propia de WiFi Audio, no es VBAN estándar).
+// El receptor responde al emisor con un paquete de 26 bytes:
+//   0..3  "WACK"      4 versión (1)     5 banderas (bit0 = recibiendo)
+//   6..21 nombre del stream (16 bytes, relleno con 0)
+//   22..25 último contador de trama VBAN recibido (little-endian)
+// ---------------------------------------------------------------------------
+constexpr size_t kAckSize = 26;
+
+inline size_t make_ack(const std::string &stream, uint32_t counter, uint8_t *out)
+{
+	std::memcpy(out, "WACK", 4);
+	out[4] = 1;
+	out[5] = 1;
+	std::memset(out + 6, 0, 16);
+	std::memcpy(out + 6, stream.data(), stream.size() < 16 ? stream.size() : 16);
+	std::memcpy(out + 22, &counter, 4);
+	return kAckSize;
 }
 
 } // namespace vban

@@ -1,18 +1,20 @@
-# WiFi Audio – XR18 → VBAN → OBS
+# WiFi Audio – Consola Behringer → VBAN → OBS
 
-Envía la mezcla principal (Main LR) de una **Behringer XR18** desde la **PC 1** hasta **OBS** en la **PC 2**
+Envía la mezcla de una consola **Behringer** (XR18/MR18, X32/M32 o FLOW 8) desde la **PC 1** hasta **OBS** en la **PC 2**
 por la red local, usando el protocolo público **VBAN**. No necesita VB-Audio Matrix ni Voicemeeter.
 
 ```
-XR18 ──USB──► PC 1: WiFi Audio Sender ──VBAN (UDP 6980)──► PC 2: OBS + plugin "VBAN Audio Input"
+Consola ──USB──► PC 1: WiFi Audio Sender ──VBAN (UDP 6980)──► PC 2: OBS + plugin "VBAN Audio Input"
+                      ▲                                                │
+                      └──────────── confirmación de emparejamiento ◄───┘   (luz verde / roja)
 ```
 
 ## Contenido
 
 | Carpeta | Qué es |
 |---|---|
-| `sender/` | App de Windows (C# / .NET 8) para la PC 1: captura 2 canales del driver ASIO de la XR18 y los envía por VBAN. |
-| `obs-plugin/` | Plugin nativo de OBS (C++, basado en la plantilla oficial) para la PC 2: fuente **"Entrada de audio VBAN"**. |
+| `sender/` | App de Windows (C# / .NET 8) para la PC 1: captura un par de canales del driver ASIO y los envía por VBAN. |
+| `obs-plugin/` | Plugin nativo de OBS (C++, plantilla oficial) para la PC 2: fuente **"Entrada de audio VBAN"** y dock **"Estado VBAN"**. |
 | `installer/` | Scripts de Inno Setup que generan los dos instaladores. |
 | `.github/workflows/build.yml` | Compila todo en GitHub y genera los instaladores. |
 
@@ -21,40 +23,69 @@ XR18 ──USB──► PC 1: WiFi Audio Sender ──VBAN (UDP 6980)──► P
 1. Sube este contenido a tu repositorio (rama `main`).
 2. Entra en la pestaña **Actions** → ejecución **build** → sección **Artifacts**.
 3. Descarga `WifiAudio-Sender-Setup` (PC 1) y `WifiAudio-OBS-Plugin` (PC 2).
-4. Para publicarlos como *Release*: crea una etiqueta, por ejemplo `git tag v0.1.0 && git push origin v0.1.0`.
+4. Para publicarlos como *Release*: `git tag v0.2.0 && git push origin v0.2.0`.
 
-## Configuración de la XR18 (una sola vez, en X AIR Edit)
+## Consolas compatibles y elección de la mezcla
 
-En **In/Out → USB Sends** asigna **USB 17 = Main L** y **USB 18 = Main R**.
-(Si prefieres otra mezcla, usa un bus estéreo y asígnalo a esos canales.) Usa 48 kHz.
+En la app eliges **Consola**, **Driver ASIO** y **Fuente a transmitir** (un par estéreo de canales del driver).
+La app detecta la consola por el nombre del driver. Qué mezcla llega a cada par (Main LR o un bus) lo decide la
+consola, y el botón **"¿Cómo asigno Main o un bus en la consola?"** explica los pasos de cada modelo.
+
+| Consola | Driver | Fuente recomendada | Buses |
+|---|---|---|---|
+| **XR18 / MR18** (XR16, XR12) | ASIO de X AIR | USB 17-18, con Main LR o un bus asignado en *In/Out → USB Sends* | Sí, asignándolos a USB 17/18 |
+| **X32 / M32** | ASIO de la tarjeta X-USB o X-UF | Par de tarjeta al que enrutes Main LR o un bus (*Routing → Card Out*) | Sí, vía ruteo de salidas |
+| **FLOW 8** | ASIO de FLOW 8 | Streaming: canales 1-2 (Main). Recording: canales 9-10 (Main L/R) | No: solo Main y entradas |
+| Otra interfaz | Cualquier ASIO | Cualquier par de entradas | Según la interfaz |
+
+Notas: la X32 necesita la tarjeta de expansión X-USB (o X-UF). Los nombres de pantalla de los menús pueden variar según el firmware.
+La app no modifica el ruteo de la consola; solo captura el par que elijas.
 
 ## PC 1 – WiFi Audio Sender
 
-1. Cierra cualquier otra app que use el driver ASIO de la XR18 (VB-Audio Matrix, DAW, etc.): el driver solo admite una.
+1. Cierra cualquier otra app que use el driver ASIO de la consola (VB-Audio Matrix, DAW, etc.): el driver solo admite una.
 2. Instala y abre **WiFi Audio Sender**.
-3. Elige el **driver ASIO** de la XR18, **primer canal = 17**, la **IP de la PC 2**, nombre del stream `XR18LR`, puerto `6980`, 48000 Hz.
-4. Pulsa **Iniciar transmisión**. Los medidores deben moverse. Marca *Iniciar con Windows* y *Transmitir automáticamente* si quieres que arranque solo.
+3. Elige **consola**, **driver**, **fuente**, la **IP de la PC 2**, nombre del stream (`XR18LR` por defecto), puerto `6980` y 48000 Hz.
+4. Pulsa **Iniciar transmisión**. Los medidores deben moverse.
 
-Si el driver deja de entregar audio (consola apagada, USB desconectado), la app reintenta cada 5 s.
+Si el driver deja de entregar audio, la app reintenta cada 5 s.
 
 ## PC 2 – Plugin para OBS
 
 1. Cierra OBS e instala **WifiAudio-OBS-Plugin-Setup** (detecta la carpeta de OBS y abre el puerto UDP 6980 en el Firewall).
    Alternativa manual: copia el contenido del zip (`bin/64bit` → `obs-plugins/64bit`, `data` → `data/obs-plugins/obs-vban-audio`).
 2. En OBS: **Fuentes → + → Entrada de audio VBAN**. Deja el nombre `XR18LR` y el puerto `6980`.
-3. El audio aparece en el mezclador de OBS. Si se adelanta o atrasa respecto al video, usa *Propiedades de audio avanzadas → Desfase de sincronización*.
+3. Si el audio se adelanta o atrasa respecto al video: *Propiedades de audio avanzadas → Desfase de sincronización*.
 
-Opciones de la fuente: nombre del stream (vacío = acepta cualquiera), puerto UDP y **búfer anti-cortes** (40 ms por defecto; súbelo si hay cortes en WiFi).
+Opciones de la fuente: nombre del stream (vacío = acepta cualquiera), puerto UDP y **búfer anti-cortes** (40 ms por defecto).
+
+## Luces de emparejamiento
+
+El plugin responde al emisor con un pequeño paquete de confirmación (`WACK`) cada 0,5 s mientras recibe audio.
+
+| Color | En el emisor (PC 1) | En OBS (PC 2) |
+|---|---|---|
+| 🟢 Verde | Emparejado con OBS | Emparejado con *IP del emisor* |
+| 🟡 Ámbar | Buscando el plugin (primeros 4 s) | Esperando al emisor |
+| 🔴 Rojo | Sin confirmación durante más de 2 s | Conexión perdida / puerto UDP en uso |
+| ⚪ Gris | Detenido o sin verificación | — |
+
+- **Emisor:** luz junto a "Emparejamiento" y el **icono de la bandeja** cambian de color.
+- **OBS:** dock **Estado VBAN** (menú *Docks → Estado VBAN*, si no aparece actívalo ahí) con un punto de color por fuente,
+  y en las *Propiedades* de la fuente una línea de estado con botón *Actualizar estado*.
+- Con receptores que no sean este plugin (VB-Audio Matrix, Voicemeeter…) desmarca **"Verificar emparejamiento"**: el audio funciona, pero no llegará confirmación.
 
 ## Si algo falla
 
-- **Sin audio en OBS:** comprueba que la IP de destino sea la de la PC 2, que el nombre del stream coincida y que el puerto no esté bloqueado. Una IP fija en la PC 2 evita sorpresas.
-- **Cortes:** usa cable de red en ambas PC o sube el búfer de la fuente.
-- **"El driver solo ofrece N entradas":** el driver no expone los canales 17/18; revisa el modo de la XR18 / el driver USB.
+- **Sin audio en OBS:** comprueba IP de destino (la de la PC 2), nombre del stream, puerto y Firewall. Una IP fija en la PC 2 evita sorpresas.
+- **Luz roja con audio funcionando:** el receptor no es este plugin, o el plugin es de una versión anterior (reinstálalo).
+- **Cortes:** cable de red en ambas PC o más búfer en la fuente. En FLOW 8, sube el búfer ASIO de su panel de control.
+- **"El driver solo ofrece N entradas":** el driver no expone ese par; cambia de fuente o revisa el modo USB de la consola.
 - Logs del plugin: *Ayuda → Archivos de registro* en OBS (busca `obs-vban-audio`).
 
 ## Detalles técnicos
 
 - VBAN audio PCM, 2 canales, 24 bits, 44,1 o 48 kHz, 128 muestras por paquete (≈ 2,7 ms), UDP.
-- El receptor entiende PCM 8/16/24/32 bits, float 32/64 y 1 o más canales (usa mono o los 2 primeros).
+- Confirmación de emparejamiento (extensión propia, 26 bytes): `"WACK"`, versión, banderas, nombre del stream (16), último contador de trama.
+- El receptor entiende PCM 8/16/24/32 bits, float 32/64, y 1 o más canales (usa mono o los 2 primeros).
 - Licencia: GPL-2.0 o posterior (el plugin parte de la plantilla oficial de OBS).

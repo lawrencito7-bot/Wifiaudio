@@ -5,6 +5,8 @@ using NAudio.Wave;
 
 namespace WifiAudio.Sender;
 
+public enum PairState { Stopped, Unverified, Searching, Paired, Lost }
+
 /// <summary>
 /// Captura dos canales de un driver ASIO y los envía como stream VBAN (PCM 24 bits, estéreo).
 /// </summary>
@@ -24,11 +26,31 @@ public sealed class VbanSender : IDisposable
     private int _first0;                                        // canal inicial, base 0
     private long _lastAudioTick;
 
+    // Emparejamiento: el plugin de OBS responde con paquetes "WACK" al origen de los paquetes VBAN.
+    private CancellationTokenSource? _cts;
+    private long _lastAck;
+    private long _startTick;
+    private bool _verify;
+    private string _streamName = "";
+
     public volatile float PeakL;
     public volatile float PeakR;
 
     public bool Running { get; private set; }
     public int MsSinceLastAudio => (int)(Environment.TickCount64 - Interlocked.Read(ref _lastAudioTick));
+
+    public PairState Pairing
+    {
+        get
+        {
+            if (!Running) return PairState.Stopped;
+            if (!_verify) return PairState.Unverified;
+            long now = Environment.TickCount64;
+            long ack = Interlocked.Read(ref _lastAck);
+            if (ack == 0) return now - _startTick < 4000 ? PairState.Searching : PairState.Lost;
+            return now - ack <= 2000 ? PairState.Paired : PairState.Lost;
+        }
+    }
 
     public static string[] DriverNames() => AsioOut.GetDriverNames();
 
@@ -69,6 +91,21 @@ public sealed class VbanSender : IDisposable
 
         _udp = new UdpClient();
         _udp.Connect(ip, s.Port);
+        try
+        {
+            // Evita que un "puerto inalcanzable" (OBS aún no escucha) rompa los envíos siguientes.
+            _udp.Client.IOControl((IOControlCode)(-1744830452), new byte[] { 0 }, null);
+        }
+        catch { /* no crítico */ }
+
+        _streamName = s.StreamName.Length > 16 ? s.StreamName[..16] : s.StreamName;
+        _verify = s.VerifyPairing;
+        _startTick = Environment.TickCount64;
+        Interlocked.Exchange(ref _lastAck, 0);
+        _cts = new CancellationTokenSource();
+        var udpForAck = _udp;
+        var token = _cts.Token;
+        _ = Task.Run(() => AckLoop(udpForAck, token));
 
         try
         {
@@ -127,6 +164,35 @@ public sealed class VbanSender : IDisposable
         }
     }
 
+    private async Task AckLoop(UdpClient udp, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                var r = await udp.ReceiveAsync(ct);
+                if (IsAckForUs(r.Buffer))
+                    Interlocked.Exchange(ref _lastAck, Environment.TickCount64);
+            }
+            catch (OperationCanceledException) { break; }
+            catch (ObjectDisposedException) { break; }
+            catch (SocketException)
+            {
+                try { await Task.Delay(100, ct); } catch { break; }
+            }
+            catch { break; }
+        }
+    }
+
+    /// <summary>Formato del acuse: "WACK", versión 1, banderas, nombre (16 bytes), contador (uint32).</summary>
+    private bool IsAckForUs(byte[] b)
+    {
+        if (b.Length < 26 || b[0] != (byte)'W' || b[1] != (byte)'A' || b[2] != (byte)'C' || b[3] != (byte)'K' || b[4] != 1)
+            return false;
+        string name = Encoding.ASCII.GetString(b, 6, 16).TrimEnd('\0');
+        return name == _streamName;
+    }
+
     private void SendPacket()
     {
         BitConverter.TryWriteBytes(_packet.AsSpan(24, 4), _counter++);
@@ -138,12 +204,16 @@ public sealed class VbanSender : IDisposable
             _packet[p++] = (byte)(v >> 8);
             _packet[p++] = (byte)(v >> 16);
         }
-        _udp?.Send(_packet, p);
+        try { _udp?.Send(_packet, p); }
+        catch { /* red caída o receptor ausente: se ignora y se sigue enviando */ }
     }
 
     public void Stop()
     {
         Running = false;
+        try { _cts?.Cancel(); } catch { }
+        try { _cts?.Dispose(); } catch { }
+        _cts = null;
         try { _asio?.Stop(); } catch { }
         try { if (_asio != null) _asio.AudioAvailable -= OnAudio; } catch { }
         try { _asio?.Dispose(); } catch { }
