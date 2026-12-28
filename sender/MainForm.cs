@@ -12,6 +12,8 @@ public sealed class MainForm : Form
     private readonly ComboBox _console = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly ComboBox _driver = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly ComboBox _source = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly Button _refreshDrivers = new() { Text = "Actualizar lista", AutoSize = true };
+    private readonly Button _diag = new() { Text = "Diagnóstico ASIO", AutoSize = true };
     private readonly Label _note = new() { AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = Color.DimGray };
     private readonly Button _help = new() { Text = "¿Cómo asigno Main o un bus en la consola?", AutoSize = true };
     private readonly TextBox _ip = new();
@@ -26,7 +28,7 @@ public sealed class MainForm : Form
     private readonly Led _led = new();
     private readonly Label _pairText = new() { AutoSize = true, MaximumSize = new Size(300, 0), Text = "Detenido", Anchor = AnchorStyles.Left };
     private readonly Button _btn = new() { Text = "Iniciar transmisión", Height = 38 };
-    private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(420, 0), Text = "Detenido" };
+    private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(440, 0), Text = "Detenido" };
 
     private readonly NotifyIcon _tray = new();
     private readonly System.Windows.Forms.Timer _uiTimer = new() { Interval = 50 };
@@ -43,7 +45,9 @@ public sealed class MainForm : Form
         _startMinimized = startMinimized;
 
         Text = "WiFi Audio – Consola → VBAN";
-        ClientSize = new Size(480, 640);
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScroll = true;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -54,10 +58,17 @@ public sealed class MainForm : Form
 
         _console.SelectedIndexChanged += (_, _) => OnConsoleChanged();
         _help.Click += (_, _) => ShowHelp();
+        _refreshDrivers.Click += (_, _) => RefreshDrivers();
+        _diag.Click += (_, _) => ShowDiagnostics();
         _btn.Click += (_, _) => Toggle();
         _uiTimer.Tick += (_, _) => OnUiTick();
         _retryTimer.Tick += (_, _) =>
         {
+            if (_driver.Items.Count == 0 && !_tx.Running)
+            {
+                RefreshDrivers();
+                if (_driver.Items.Count == 0) return;
+            }
             if (_wantRunning && !_tx.Running && TryStart()) UpdateButton();
         };
 
@@ -91,46 +102,42 @@ public sealed class MainForm : Form
     }
 
     // ------------------------------------------------------------------ interfaz
+    private TableLayoutPanel _table = null!;
+
     private void BuildLayout()
     {
-        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(14) };
-        t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+        var t = _table = new TableLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.None,
+            ColumnCount = 2,
+            Padding = new Padding(12),
+            MinimumSize = new Size(470, 0),
+        };
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         int row = 0;
         void Add(string label, Control c)
         {
             t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            t.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 8, 0, 8) }, 0, row);
-            c.Dock = (c is Label || c is Button || c is Led) ? DockStyle.None : DockStyle.Fill;
-            c.Margin = new Padding(3, 5, 3, 5);
+            t.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 5, 0, 5) }, 0, row);
+            c.Dock = (c is Label || c is Button || c is Led || c is FlowLayoutPanel) ? DockStyle.None : DockStyle.Fill;
+            c.Margin = new Padding(3, 3, 3, 3);
             t.Controls.Add(c, 1, row);
             row++;
         }
         void AddWide(Control c)
         {
             t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            c.Margin = new Padding(3, 5, 3, 5);
+            c.Margin = new Padding(3, 3, 3, 3);
             t.Controls.Add(c, 0, row);
             t.SetColumnSpan(c, 2);
             row++;
         }
 
-        Add("Consola:", _console);
-        Add("Driver ASIO (PC 1):", _driver);
-        Add("Fuente a transmitir:", _source);
-        AddWide(_note);
-        AddWide(_help);
-        Add("IP de la PC de OBS:", _ip);
-        Add("Nombre del stream:", _name);
-        Add("Puerto UDP:", _port);
-        Add("Frecuencia (Hz):", _rate);
-        AddWide(_verify);
-        AddWide(_autoStream);
-        AddWide(_winStart);
-        Add("Nivel L:", _meterL);
-        Add("Nivel R:", _meterR);
-
+        // --- Estado y control arriba, para que siempre se vean ---
         var pairPanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.LeftToRight };
         _led.Margin = new Padding(0, 0, 8, 0);
         pairPanel.Controls.Add(_led);
@@ -139,18 +146,68 @@ public sealed class MainForm : Form
 
         _btn.Dock = DockStyle.Fill;
         AddWide(_btn);
+        Add("Nivel L:", _meterL);
+        Add("Nivel R:", _meterR);
         AddWide(_status);
 
+        // --- Consola y fuente ---
+        Add("Consola:", _console);
+        Add("Driver ASIO (PC 1):", _driver);
+        Add("Fuente a transmitir:", _source);
+        AddWide(_note);
+        var tools = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            WrapContents = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            MaximumSize = new Size(450, 0),
+        };
+        tools.Controls.Add(_refreshDrivers);
+        tools.Controls.Add(_diag);
+        tools.Controls.Add(_help);
+        AddWide(tools);
+
+        // --- Red ---
+        Add("IP de la PC de OBS:", _ip);
+        Add("Nombre del stream:", _name);
+        Add("Puerto UDP:", _port);
+        Add("Frecuencia (Hz):", _rate);
+
+        // --- Opciones ---
+        AddWide(_verify);
+        AddWide(_autoStream);
+        AddWide(_winStart);
+
         Controls.Add(t);
+    }
+
+    /// <summary>Ajusta la ventana al contenido y a la pantalla; si no cabe, aparece barra de desplazamiento.</summary>
+    private void FitToContent()
+    {
+        var wa = Screen.FromControl(this).WorkingArea;
+        var pref = _table.PreferredSize;
+        int chromeH = Height - ClientSize.Height;
+        int chromeW = Width - ClientSize.Width;
+        int maxH = wa.Height - chromeH - 16;
+        bool scrolls = pref.Height > maxH;
+        int h = scrolls ? maxH : pref.Height;
+        int w = pref.Width + (scrolls ? SystemInformation.VerticalScrollBarWidth : 0);
+        ClientSize = new Size(w, h);
+        Location = new Point(wa.Left + Math.Max(0, (wa.Width - (w + chromeW)) / 2),
+                             wa.Top + Math.Max(0, (wa.Height - (h + chromeH)) / 2));
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        FitToContent();
     }
 
     private void LoadToUi()
     {
         _loading = true;
 
-        string[] drivers;
-        try { drivers = VbanSender.DriverNames(); }
-        catch { drivers = Array.Empty<string>(); }
+        string[] drivers = ReadDrivers();
         _driver.Items.AddRange(drivers);
 
         _console.Items.AddRange(ConsoleProfile.All);
@@ -166,10 +223,8 @@ public sealed class MainForm : Form
         _console.SelectedItem = profile;
         FillSources(profile, _cfg.FirstChannel);
 
-        string pick = _cfg.Driver;
-        if (string.IsNullOrEmpty(pick) || !drivers.Contains(pick))
-            pick = drivers.FirstOrDefault(d => MatchesHint(d, profile)) ?? drivers.FirstOrDefault() ?? "";
-        if (pick != "") _driver.SelectedItem = pick;
+        SelectDriver(profile, _cfg.Driver);
+        ReportDriverCount();
 
         _ip.Text = _cfg.TargetIp;
         _name.Text = _cfg.StreamName;
@@ -181,6 +236,53 @@ public sealed class MainForm : Form
         _winStart.Checked = _cfg.WindowsStartup;
 
         _loading = false;
+    }
+
+    private string[] ReadDrivers()
+    {
+        try { return VbanSender.DriverNames(); }
+        catch (Exception ex)
+        {
+            _driverError = ex.Message;
+            return Array.Empty<string>();
+        }
+    }
+
+    private string? _driverError;
+
+    private void SelectDriver(ConsoleProfile profile, string preferred)
+    {
+        var drivers = _driver.Items.Cast<string>().ToArray();
+        string pick = preferred;
+        if (string.IsNullOrEmpty(pick) || !drivers.Contains(pick))
+            pick = drivers.FirstOrDefault(d => MatchesHint(d, profile)) ?? drivers.FirstOrDefault() ?? "";
+        if (pick != "") _driver.SelectedItem = pick;
+    }
+
+    private void ReportDriverCount()
+    {
+        if (_driver.Items.Count == 0)
+            SetStatus("No se encontró ningún driver ASIO" +
+                      (_driverError != null ? " (" + _driverError + ")" : "") +
+                      ". Pulsa «Diagnóstico ASIO» para ver el detalle.");
+    }
+
+    private void RefreshDrivers()
+    {
+        string current = _driver.SelectedItem as string ?? _cfg.Driver;
+        _driverError = null;
+        _driver.Items.Clear();
+        _driver.Items.AddRange(ReadDrivers());
+        if (_console.SelectedItem is ConsoleProfile p) SelectDriver(p, current);
+        if (_driver.Items.Count == 0) ReportDriverCount();
+        else SetStatus($"Se encontraron {_driver.Items.Count} driver(s) ASIO.");
+    }
+
+    private void ShowDiagnostics()
+    {
+        string report = AsioDiagnostics.Report();
+        try { Clipboard.SetText(report); report += "\n(Informe copiado al portapapeles.)"; } catch { }
+        MessageBox.Show(report, "Diagnóstico ASIO", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private static bool MatchesHint(string driver, ConsoleProfile p) =>

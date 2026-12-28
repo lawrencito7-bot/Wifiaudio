@@ -22,7 +22,7 @@ Consola ──USB──► PC 1: WiFi Audio Sender ──VBAN (UDP 6980)──�
 
 1. Sube este contenido a tu repositorio (rama `main`).
 2. Entra en la pestaña **Actions** → ejecución **build** → sección **Artifacts**.
-3. Descarga `WifiAudio-Sender-Setup` (PC 1) y `WifiAudio-OBS-Plugin` (PC 2).
+3. Descarga `WifiAudio-Sender-Setup` (PC 1; trae versión de 64 bits y de 32 bits) y `WifiAudio-OBS-Plugin` (PC 2).
 4. Para publicarlos como *Release*: `git tag v0.2.0 && git push origin v0.2.0`.
 
 ## Consolas compatibles y elección de la mezcla
@@ -76,6 +76,10 @@ El plugin responde al emisor con un pequeño paquete de confirmación (`WACK`) c
 - Con receptores que no sean este plugin (VB-Audio Matrix, Voicemeeter…) desmarca **"Verificar emparejamiento"**: el audio funciona, pero no llegará confirmación.
 
 ## Si algo falla
+
+- **La lista de drivers ASIO está vacía:** pulsa **Actualizar lista** y luego **Diagnóstico ASIO** (copia el informe al portapapeles).
+  Si el driver de la consola aparece solo en "de 32 bits", instala `WifiAudio-Sender-x86-Setup` (versión de 32 bits del emisor).
+  Si no aparece en ninguna lista: reinstala el driver de la consola, reinicia Windows y vuelve a probar con la consola encendida y conectada.
 
 - **Sin audio en OBS:** comprueba IP de destino (la de la PC 2), nombre del stream, puerto y Firewall. Una IP fija en la PC 2 evita sorpresas.
 - **Luz roja con audio funcionando:** el receptor no es este plugin, o el plugin es de una versión anterior (reinstálalo).

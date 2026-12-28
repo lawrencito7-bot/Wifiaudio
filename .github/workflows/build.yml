@@ -24,20 +24,26 @@ jobs:
       - name: Compilar
         run: dotnet publish sender/WifiAudioSender.csproj -c Release -o sender/publish
 
+      - name: Compilar (32 bits)
+        run: dotnet publish sender/WifiAudioSender.csproj -c Release -r win-x86 -p:PlatformTarget=x86 -o sender/publish-x86
+
       - name: Instalar Inno Setup
         run: choco install innosetup -y --no-progress
 
-      - name: Crear instalador
+      - name: Crear instaladores (64 y 32 bits)
         shell: pwsh
         run: |
           $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.1.0' }
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" installer\sender.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC falló" }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc "/DAppVersion=$v" installer\sender.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC (64 bits) falló" }
+          & $iscc "/DAppVersion=$v" "/DX86=1" installer\sender.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC (32 bits) falló" }
 
       - uses: actions/upload-artifact@v4
         with:
           name: WifiAudio-Sender-Setup
-          path: dist/WifiAudio-Sender-Setup-*.exe
+          path: dist/WifiAudio-Sender*-Setup-*.exe
 
   obs-plugin:
     name: Plugin de OBS (PC 2)
