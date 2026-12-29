@@ -16,7 +16,7 @@ public sealed class MainForm : Form
     private readonly ThemedLabel _note = new(9f, sub: true) { MaximumSize = new Size(358, 0), Margin = new Padding(0, 0, 0, 10) };
     private readonly ModernButton _refreshDrivers = new() { Text = "Actualizar lista" };
     private readonly ModernButton _diag = new() { Text = "Diagnóstico ASIO" };
-    private readonly ModernButton _help = new() { Text = "¿Cómo asigno Main o un bus en la consola?" };
+    private readonly ModernButton _help = new() { Text = "¿Cómo asigno Main o un bus?" };
 
     // Destino
     private readonly ModernTextBox _ip = new();
