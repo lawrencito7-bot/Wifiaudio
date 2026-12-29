@@ -131,6 +131,13 @@ public static class Theme
 
     private static int ToColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
 
+    /// <summary>Barras de desplazamiento oscuras/claras según el tema, para un control hijo.</summary>
+    public static void ApplyScrollTheme(IntPtr hwnd)
+    {
+        try { SetWindowTheme(hwnd, IsDark ? "DarkMode_Explorer" : "Explorer", null); }
+        catch { }
+    }
+
     public static void ApplyToWindow(IntPtr hwnd)
     {
         try

@@ -426,7 +426,7 @@ public sealed class MainForm : Form
     {
         string report = AsioDiagnostics.Report();
         try { Clipboard.SetText(report); report += "\n(Informe copiado al portapapeles.)"; } catch { }
-        MessageBox.Show(report, "Diagnóstico ASIO", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        ThemedDialog.ShowMessage(this, "Diagnóstico ASIO", report, monospace: true, copyButton: true);
     }
 
     private static bool MatchesHint(string driver, ConsoleProfile p) =>
@@ -451,7 +451,7 @@ public sealed class MainForm : Form
     private void ShowHelp()
     {
         if (_console.SelectedItem is ConsoleProfile p)
-            MessageBox.Show(p.Help, "Cómo elegir la mezcla en " + p.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            ThemedDialog.ShowMessage(this, "Cómo elegir la mezcla en " + p.Name, p.Help);
     }
 
     private void SaveFromUi()
