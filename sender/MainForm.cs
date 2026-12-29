@@ -13,7 +13,7 @@ public sealed class MainForm : Form
     private readonly ModernSelect _console = new();
     private readonly ModernSelect _driver = new();
     private readonly ModernSelect _source = new();
-    private readonly ThemedLabel _note = new(9f, sub: true) { MaximumSize = new Size(320, 0), Margin = new Padding(0, 0, 0, 10) };
+    private readonly ThemedLabel _note = new(9f, sub: true) { MaximumSize = new Size(358, 0), Margin = new Padding(0, 0, 0, 10) };
     private readonly ModernButton _refreshDrivers = new() { Text = "Actualizar lista" };
     private readonly ModernButton _diag = new() { Text = "Diagnóstico ASIO" };
     private readonly ModernButton _help = new() { Text = "¿Cómo asigno Main o un bus en la consola?" };
@@ -25,7 +25,7 @@ public sealed class MainForm : Form
     private readonly ModernSelect _rate = new();
 
     // Opciones
-    private readonly ToggleSwitch _verify = new() { Text = "Verificar emparejamiento con OBS" };
+    private readonly ToggleSwitch _verify = new() { Text = "Verificar emparejamiento" };
     private readonly ToggleSwitch _autoStream = new() { Text = "Transmitir al abrir la app" };
     private readonly ToggleSwitch _winStart = new() { Text = "Iniciar con Windows" };
     private readonly ToggleSwitch _autoUpdate = new() { Text = "Actualizar automáticamente" };
@@ -35,8 +35,8 @@ public sealed class MainForm : Form
     private readonly ModernButton _btn = new() { Text = "Iniciar transmisión", Primary = true };
     private readonly LevelMeter _meterL = new();
     private readonly LevelMeter _meterR = new();
-    private readonly ThemedLabel _hint = new(9f, sub: true) { MaximumSize = new Size(320, 0), Visible = false, Margin = new Padding(0, 4, 0, 10) };
-    private readonly ThemedLabel _status = new(9f, sub: true) { MaximumSize = new Size(320, 0), Text = "Detenido", Margin = new Padding(0, 4, 0, 10) };
+    private readonly ThemedLabel _hint = new(9f, sub: true) { MaximumSize = new Size(358, 0), Visible = false, Margin = new Padding(0, 4, 0, 10) };
+    private readonly ThemedLabel _status = new(9f, sub: true) { MaximumSize = new Size(358, 0), Text = "Detenido", Margin = new Padding(0, 4, 0, 10) };
 
     // Actualizaciones
     private readonly ModernButton _checkUpdate = new() { Text = "Buscar actualizaciones" };
@@ -57,6 +57,7 @@ public sealed class MainForm : Form
     private bool _wantRunning;
     private bool _loading;
     private PairState? _shownState;
+    private bool _shownWaiting;
 
     public MainForm(bool startMinimized)
     {
@@ -192,8 +193,8 @@ public sealed class MainForm : Form
             Dock = DockStyle.None,
             Padding = new Padding(22, 18, 22, 12),
         };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 372));
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 372));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 410));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 410));
 
         // --- Cabecera: título y estado ---
         var header = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 16) };
@@ -243,7 +244,7 @@ public sealed class MainForm : Form
         origin.AddRow(Labeled("Driver ASIO", _driver));
         origin.AddRow(Labeled("Fuente a transmitir", _source));
         origin.AddRow(_note);
-        var tools = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, MaximumSize = new Size(330, 0), Margin = Padding.Empty };
+        var tools = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, MaximumSize = new Size(368, 0), Margin = Padding.Empty };
         tools.Controls.Add(_refreshDrivers);
         tools.Controls.Add(_diag);
         tools.Controls.Add(_help);
@@ -543,10 +544,15 @@ public sealed class MainForm : Form
     // ------------------------------------------------------------------ estado de emparejamiento
     private void ApplyPairState(PairState st)
     {
-        if (_shownState == st) return;
+        // Quiere transmitir pero aún no arranca (consola apagada o driver sin dispositivo): se está reintentando.
+        bool waiting = _wantRunning && !_tx.Running;
+        if (_shownState == st && _shownWaiting == waiting) return;
         _shownState = st;
+        _shownWaiting = waiting;
 
-        (Color color, string text, string hint) = st switch
+        (Color color, string text, string hint) = waiting
+            ? (Theme.Warning, "Buscando la consola…", "")
+            : st switch
         {
             PairState.Paired => (Theme.Success, $"Emparejado con OBS · {_cfg.TargetIp}", ""),
             PairState.Lost => (Theme.Danger, "Sin conexión con OBS",
