@@ -14,6 +14,7 @@ public sealed class Settings
     public bool VerifyPairing { get; set; } = true;  // espera la confirmación del plugin de OBS
     public bool AutoStream { get; set; } = true;
     public bool WindowsStartup { get; set; }
+    public bool AutoUpdate { get; set; } = true;
 
     private static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WifiAudio", "sender.json");

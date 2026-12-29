@@ -18,12 +18,31 @@ Consola ──USB──► PC 1: WiFi Audio Sender ──VBAN (UDP 6980)──�
 | `installer/` | Scripts de Inno Setup que generan los dos instaladores. |
 | `.github/workflows/build.yml` | Compila todo en GitHub y genera los instaladores. |
 
-## Obtener los instaladores
+## Publicar una versión y actualizaciones automáticas
 
-1. Sube este contenido a tu repositorio (rama `main`).
-2. Entra en la pestaña **Actions** → ejecución **build** → sección **Artifacts**.
-3. Descarga `WifiAudio-Sender-Setup` (PC 1; trae versión de 64 bits y de 32 bits) y `WifiAudio-OBS-Plugin` (PC 2).
-4. Para publicarlos como *Release*: `git tag v0.2.0 && git push origin v0.2.0`.
+**Publicar (tú):** cada vez que cambies algo y quieras que las PC se actualicen:
+1. Sube los cambios a `main` (`git push`) y espera a que **Actions → build** termine en verde.
+2. En **Actions → build → Run workflow**, escribe la versión (por ejemplo `0.5.0`, siempre mayor que la anterior) y pulsa **Run workflow**.
+   Eso crea la etiqueta `v0.5.0` y una **Release** con los instaladores (emisor de 64 y de 32 bits, plugin de OBS y zip manual).
+   (Alternativa: `git tag v0.5.0 && git push origin v0.5.0`.)
+
+**Actualizar (automático):**
+
+| | Cuándo busca | Cómo se instala |
+|---|---|---|
+| **Emisor (PC 1)** | 4 s después de abrir y cada 6 horas | En silencio, sin permisos de administrador; la app se reinicia sola y retoma la transmisión. Si hay una transmisión ya emparejada, espera a que no la haya o a que pulses **Actualizar ahora**. |
+| **Plugin (PC 2)** | Al abrir OBS | Se descarga en segundo plano y se instala **al cerrar OBS** (Windows no permite reemplazar un plugin cargado). Estado y opciones en el dock **Estado VBAN**. |
+
+Ambos descargan solo desde las releases de este repositorio y comprueban la huella SHA-256 que publica GitHub.
+El emisor tiene un interruptor **"Instalar actualizaciones automáticamente"** y el plugin otro en su dock.
+
+**Primera vez (migración desde las versiones 1-4):** los instaladores nuevos se instalan solo para tu usuario (sin administrador).
+Desinstala antes, desde *Configuración → Aplicaciones*, **"WiFi Audio Sender"** y **"WiFi Audio - Plugin VBAN para OBS"**.
+El instalador del plugin avisa si encuentra la copia antigua dentro de la carpeta de OBS. Desde la versión nueva en adelante todo se actualiza solo.
+
+## Obtener los instaladores a mano
+
+Pestaña **Releases** del repositorio (o **Actions → build → Artifacts** para compilaciones sin publicar).
 
 ## Consolas compatibles y elección de la mezcla
 

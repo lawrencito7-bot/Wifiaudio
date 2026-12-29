@@ -28,7 +28,9 @@ GNU General Public License for more details.
 #include <util/platform.h>
 #include <plugin-support.h>
 
+#include <QCheckBox>
 #include <QLabel>
+#include <QPushButton>
 #include <QString>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -41,6 +43,7 @@ GNU General Public License for more details.
 #include <utility>
 #include <vector>
 
+#include "updater.h"
 #include "vban.h"
 
 OBS_DECLARE_MODULE()
@@ -364,6 +367,20 @@ public:
 		label_->setWordWrap(true);
 		label_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
 		layout->addWidget(label_);
+
+		updateLabel_ = new QLabel(this);
+		updateLabel_->setWordWrap(true);
+		layout->addWidget(updateLabel_);
+
+		auto *autoBox = new QCheckBox(QString::fromUtf8(obs_module_text("UpdAuto")), this);
+		autoBox->setChecked(updater_auto_enabled());
+		QObject::connect(autoBox, &QCheckBox::toggled, [](bool on) { updater_set_auto_enabled(on); });
+		layout->addWidget(autoBox);
+
+		auto *checkBtn = new QPushButton(QString::fromUtf8(obs_module_text("UpdCheck")), this);
+		QObject::connect(checkBtn, &QPushButton::clicked, []() { updater_check_async(true); });
+		layout->addWidget(checkBtn);
+
 		layout->addStretch(1);
 
 		timer_ = new QTimer(this);
@@ -394,9 +411,36 @@ private:
 		if (html.isEmpty())
 			html = QString::fromUtf8(obs_module_text("DockEmpty")).toHtmlEscaped();
 		label_->setText(html);
+
+		// Estado de la actualización
+		UpdateState us = updater_state();
+		QString v = QString::fromStdString(us.version);
+		QString text;
+		switch (us.phase) {
+		case UPD_CHECKING:
+			text = QString::fromUtf8(obs_module_text("UpdChecking"));
+			break;
+		case UPD_DOWNLOADING:
+			text = QString::fromUtf8(obs_module_text("UpdDownloading")).arg(v);
+			break;
+		case UPD_READY:
+			text = QString::fromUtf8(obs_module_text("UpdReady")).arg(v);
+			break;
+		case UPD_ERROR:
+			text = QString::fromUtf8(obs_module_text("UpdError")).arg(QString::fromStdString(us.error));
+			break;
+		case UPD_UPTODATE:
+			text = QString::fromUtf8(obs_module_text("UpdUpToDate")).arg(v);
+			break;
+		default:
+			text = us.version.empty() ? QString() : QString::fromUtf8(obs_module_text("UpdAvailable")).arg(v);
+			break;
+		}
+		updateLabel_->setText(text);
 	}
 
 	QLabel *label_ = nullptr;
+	QLabel *updateLabel_ = nullptr;
 	QTimer *timer_ = nullptr;
 };
 
@@ -407,6 +451,11 @@ void on_frontend_event(enum obs_frontend_event event, void *)
 	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING && !g_dock_added) {
 		g_dock_added = true;
 		obs_frontend_add_dock_by_id("wifiaudio_vban_status", obs_module_text("DockTitle"), new StatusDock());
+		// Al abrir OBS: busca la última release (y la descarga si la actualización automática está activa).
+		updater_check_async(updater_auto_enabled());
+	} else if (event == OBS_FRONTEND_EVENT_EXIT) {
+		// OBS se cierra: si hay una actualización descargada, se instala cuando el proceso termine.
+		updater_on_exit();
 	}
 }
 

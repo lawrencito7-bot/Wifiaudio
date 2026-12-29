@@ -30,6 +30,15 @@ public sealed class MainForm : Form
     private readonly Button _btn = new() { Text = "Iniciar transmisión", Height = 38 };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(440, 0), Text = "Detenido" };
 
+    private readonly CheckBox _autoUpdate = new() { Text = "Instalar actualizaciones automáticamente", AutoSize = true };
+    private readonly Button _checkUpdate = new() { Text = "Buscar actualizaciones", AutoSize = true };
+    private readonly Button _installNow = new() { Text = "Actualizar ahora", AutoSize = true, Visible = false };
+    private readonly Label _updateText = new() { AutoSize = true, MaximumSize = new Size(440, 0), Text = "Versión " + Updater.CurrentText };
+    private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 4000 };
+    private UpdateInfo? _pending;
+    private bool _firstUpdateCheck = true;
+    private bool _updating;
+
     private readonly NotifyIcon _tray = new();
     private readonly System.Windows.Forms.Timer _uiTimer = new() { Interval = 50 };
     private readonly System.Windows.Forms.Timer _retryTimer = new() { Interval = 5000 };
@@ -58,6 +67,16 @@ public sealed class MainForm : Form
 
         _console.SelectedIndexChanged += (_, _) => OnConsoleChanged();
         _help.Click += (_, _) => ShowHelp();
+        _autoUpdate.CheckedChanged += (_, _) => { if (!_loading) SaveFromUi(); };
+        _checkUpdate.Click += async (_, _) => await CheckForUpdatesAsync(manual: true, atStartup: false);
+        _installNow.Click += async (_, _) => await ApplyUpdateAsync();
+        _updateTimer.Tick += async (_, _) =>
+        {
+            bool first = _firstUpdateCheck;
+            _firstUpdateCheck = false;
+            _updateTimer.Interval = 6 * 60 * 60 * 1000; // luego, cada 6 horas
+            await CheckForUpdatesAsync(manual: false, atStartup: first);
+        };
         _refreshDrivers.Click += (_, _) => RefreshDrivers();
         _diag.Click += (_, _) => ShowDiagnostics();
         _btn.Click += (_, _) => Toggle();
@@ -91,6 +110,7 @@ public sealed class MainForm : Form
         {
             _uiTimer.Start();
             _retryTimer.Start();
+            _updateTimer.Start();
             if (_cfg.AutoStream)
             {
                 _wantRunning = true;
@@ -177,6 +197,13 @@ public sealed class MainForm : Form
         AddWide(_verify);
         AddWide(_autoStream);
         AddWide(_winStart);
+        AddWide(_autoUpdate);
+
+        var updRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, MaximumSize = new Size(450, 0) };
+        updRow.Controls.Add(_checkUpdate);
+        updRow.Controls.Add(_installNow);
+        AddWide(updRow);
+        AddWide(_updateText);
 
         Controls.Add(t);
     }
@@ -234,6 +261,7 @@ public sealed class MainForm : Form
         _verify.Checked = _cfg.VerifyPairing;
         _autoStream.Checked = _cfg.AutoStream;
         _winStart.Checked = _cfg.WindowsStartup;
+        _autoUpdate.Checked = _cfg.AutoUpdate;
 
         _loading = false;
     }
@@ -322,6 +350,7 @@ public sealed class MainForm : Form
         _cfg.VerifyPairing = _verify.Checked;
         _cfg.AutoStream = _autoStream.Checked;
         _cfg.WindowsStartup = _winStart.Checked;
+        _cfg.AutoUpdate = _autoUpdate.Checked;
         _cfg.Save();
         SetWindowsStartup(_cfg.WindowsStartup);
     }
@@ -440,6 +469,63 @@ public sealed class MainForm : Form
         return icon;
     }
 
+    // ------------------------------------------------------------------ actualizaciones
+    private async Task CheckForUpdatesAsync(bool manual, bool atStartup)
+    {
+        if (_updating) return;
+        try
+        {
+            if (manual) _updateText.Text = "Buscando actualizaciones…";
+            var info = await Updater.CheckAsync();
+            if (info == null)
+            {
+                _pending = null;
+                _installNow.Visible = false;
+                if (manual) _updateText.Text = $"Estás al día (versión {Updater.CurrentText}).";
+                return;
+            }
+
+            _pending = info;
+            _installNow.Visible = true;
+            _updateText.Text = $"Hay una versión nueva: {info.Version.ToString(3)} (instalada: {Updater.CurrentText}).";
+
+            // Una actualización automática interrumpe la transmisión unos segundos, así que no se aplica
+            // en mitad de una transmisión ya emparejada: se hace al abrir la app o cuando no hay emparejamiento.
+            bool safe = atStartup || !_tx.Running || _tx.Pairing != PairState.Paired;
+            if (_cfg.AutoUpdate && !manual)
+            {
+                if (safe) await ApplyUpdateAsync();
+                else _updateText.Text += " Se instalará al reiniciar la app o cuando no haya transmisión; o pulsa «Actualizar ahora».";
+            }
+        }
+        catch (Exception ex)
+        {
+            if (manual) _updateText.Text = "No se pudo buscar actualizaciones: " + ex.Message;
+        }
+    }
+
+    private async Task ApplyUpdateAsync()
+    {
+        if (_pending == null || _updating) return;
+        _updating = true;
+        _installNow.Enabled = false;
+        try
+        {
+            var info = _pending;
+            _updateText.Text = $"Descargando la versión {info.Version.ToString(3)}…";
+            string path = await Updater.DownloadAsync(info);
+            _updateText.Text = "Instalando… la aplicación se reiniciará sola.";
+            Updater.LaunchInstaller(path);
+            Close(); // el instalador espera a que esta app termine y la vuelve a abrir
+        }
+        catch (Exception ex)
+        {
+            _updateText.Text = "No se pudo actualizar: " + ex.Message;
+            _updating = false;
+            _installNow.Enabled = true;
+        }
+    }
+
     // ------------------------------------------------------------------ varios
     private void SetStatus(string text) => _status.Text = text;
 
@@ -467,6 +553,7 @@ public sealed class MainForm : Form
     {
         _uiTimer.Stop();
         _retryTimer.Stop();
+        _updateTimer.Stop();
         _tx.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
