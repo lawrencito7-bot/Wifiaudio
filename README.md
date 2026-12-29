@@ -78,6 +78,14 @@ Si el driver deja de entregar audio, la app reintenta cada 5 s.
 
 Opciones de la fuente: nombre del stream (vacío = acepta cualquiera), puerto UDP y **búfer anti-cortes** (40 ms por defecto).
 
+## Aspecto
+
+- **Emisor (PC 1):** interfaz moderna en dos columnas con tarjetas (*Transmisión*, *Destino*, *Origen del audio*, *Opciones*).
+  Sigue el **tema claro u oscuro de Windows** y usa su **color de acento**; si cambias el tema con la app abierta, se actualiza sola.
+  La barra de título también toma el tema. Las listas, interruptores y medidores son propios (no los controles clásicos de Windows).
+- **Plugin (OBS):** el dock **Estado VBAN** muestra una tarjeta por fuente (punto de color, nombre, puerto y estado) y otra de actualizaciones.
+  Toma los colores de la paleta de OBS, así que acompaña a su tema.
+
 ## Luces de emparejamiento
 
 El plugin responde al emisor con un pequeño paquete de confirmación (`WACK`) cada 0,5 s mientras recibe audio.

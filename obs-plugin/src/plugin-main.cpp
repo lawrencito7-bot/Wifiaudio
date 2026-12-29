@@ -29,7 +29,12 @@ GNU General Public License for more details.
 #include <plugin-support.h>
 
 #include <QCheckBox>
+#include <QColor>
+#include <QEvent>
+#include <QFrame>
+#include <QHBoxLayout>
 #include <QLabel>
+#include <QPalette>
 #include <QPushButton>
 #include <QString>
 #include <QTimer>
@@ -356,32 +361,77 @@ obs_properties_t *src_properties(void *data)
 
 obs_source_info g_info;
 
-// ---------------------------------------------------------------- dock con luces
+// ---------------------------------------------------------------- dock con tarjetas
+// Los colores salen de la paleta de OBS, así que sigue su tema claro u oscuro.
+QColor blend(const QColor &a, const QColor &b, double t)
+{
+	return QColor(static_cast<int>(a.red() * (1.0 - t) + b.red() * t),
+		      static_cast<int>(a.green() * (1.0 - t) + b.green() * t),
+		      static_cast<int>(a.blue() * (1.0 - t) + b.blue() * t));
+}
+
 class StatusDock : public QWidget {
 public:
 	explicit StatusDock(QWidget *parent = nullptr) : QWidget(parent)
 	{
-		auto *layout = new QVBoxLayout(this);
-		label_ = new QLabel(this);
-		label_->setTextFormat(Qt::RichText);
-		label_->setWordWrap(true);
-		label_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-		layout->addWidget(label_);
+		auto *outer = new QVBoxLayout(this);
+		outer->setContentsMargins(12, 12, 12, 12);
+		outer->setSpacing(12);
 
-		updateLabel_ = new QLabel(this);
+		// Cabecera
+		auto *head = new QVBoxLayout();
+		head->setSpacing(0);
+		auto *title = new QLabel(QString::fromUtf8("WiFi Audio"), this);
+		title->setObjectName("title");
+		auto *sub = new QLabel(QString::fromUtf8("VBAN \xC2\xB7 v") + QString::fromUtf8(PLUGIN_VERSION), this);
+		sub->setObjectName("sub");
+		head->addWidget(title);
+		head->addWidget(sub);
+		outer->addLayout(head);
+
+		// Una tarjeta por fuente (se crean en refresh())
+		sourcesBox_ = new QVBoxLayout();
+		sourcesBox_->setSpacing(8);
+		outer->addLayout(sourcesBox_);
+
+		emptyCard_ = new QFrame(this);
+		emptyCard_->setObjectName("card");
+		auto *el = new QVBoxLayout(emptyCard_);
+		el->setContentsMargins(14, 12, 14, 12);
+		auto *emptyText = new QLabel(QString::fromUtf8(obs_module_text("DockEmpty")), emptyCard_);
+		emptyText->setObjectName("detail");
+		emptyText->setWordWrap(true);
+		el->addWidget(emptyText);
+		outer->addWidget(emptyCard_);
+
+		// Tarjeta de actualizaciones
+		auto *upd = new QFrame(this);
+		upd->setObjectName("card");
+		auto *ul = new QVBoxLayout(upd);
+		ul->setContentsMargins(14, 12, 14, 12);
+		ul->setSpacing(8);
+		auto *updTitle = new QLabel(QString::fromUtf8(obs_module_text("UpdHeading")), upd);
+		updTitle->setObjectName("name");
+		ul->addWidget(updTitle);
+
+		updateLabel_ = new QLabel(upd);
+		updateLabel_->setObjectName("detail");
 		updateLabel_->setWordWrap(true);
-		layout->addWidget(updateLabel_);
+		ul->addWidget(updateLabel_);
 
-		auto *autoBox = new QCheckBox(QString::fromUtf8(obs_module_text("UpdAuto")), this);
+		auto *autoBox = new QCheckBox(QString::fromUtf8(obs_module_text("UpdAuto")), upd);
 		autoBox->setChecked(updater_auto_enabled());
 		QObject::connect(autoBox, &QCheckBox::toggled, [](bool on) { updater_set_auto_enabled(on); });
-		layout->addWidget(autoBox);
+		ul->addWidget(autoBox);
 
-		auto *checkBtn = new QPushButton(QString::fromUtf8(obs_module_text("UpdCheck")), this);
+		auto *checkBtn = new QPushButton(QString::fromUtf8(obs_module_text("UpdCheck")), upd);
 		QObject::connect(checkBtn, &QPushButton::clicked, []() { updater_check_async(true); });
-		layout->addWidget(checkBtn);
+		ul->addWidget(checkBtn);
+		outer->addWidget(upd);
 
-		layout->addStretch(1);
+		outer->addStretch(1);
+
+		applyStyles();
 
 		timer_ = new QTimer(this);
 		QObject::connect(timer_, &QTimer::timeout, [this]() { refresh(); });
@@ -389,28 +439,115 @@ public:
 		refresh();
 	}
 
+protected:
+	void changeEvent(QEvent *e) override
+	{
+		QWidget::changeEvent(e);
+		if (e->type() == QEvent::PaletteChange && !applying_)
+			applyStyles();
+	}
+
 private:
+	struct Row {
+		QFrame *frame = nullptr;
+		QLabel *dot = nullptr;
+		QLabel *name = nullptr;
+		QLabel *detail = nullptr;
+		int level = -1;
+	};
+
+	void applyStyles()
+	{
+		QColor win = palette().color(QPalette::Window);
+		QColor txt = palette().color(QPalette::WindowText);
+		if (win == lastWin_ && txt == lastTxt_)
+			return;
+		lastWin_ = win;
+		lastTxt_ = txt;
+
+		bool dark = win.lightness() < 128;
+		QColor card = dark ? win.lighter(130) : QColor(255, 255, 255);
+		QColor border = blend(txt, win, dark ? 0.82 : 0.86);
+		QColor sub = blend(txt, win, 0.38);
+
+		applying_ = true;
+		setStyleSheet(QString("QFrame#card { background:%1; border:1px solid %2; border-radius:8px; }"
+				      "QLabel { background:transparent; border:none; }"
+				      "QLabel#title { font-size:16px; font-weight:600; }"
+				      "QLabel#name { font-weight:600; }"
+				      "QLabel#sub, QLabel#detail { color:%3; }")
+				      .arg(card.name(), border.name(), sub.name()));
+		applying_ = false;
+	}
+
+	void ensureRows(size_t n)
+	{
+		while (rows_.size() < n) {
+			Row r;
+			r.frame = new QFrame(this);
+			r.frame->setObjectName("card");
+			auto *h = new QHBoxLayout(r.frame);
+			h->setContentsMargins(14, 12, 14, 12);
+			h->setSpacing(12);
+
+			r.dot = new QLabel(r.frame);
+			r.dot->setFixedSize(12, 12);
+			h->addWidget(r.dot, 0, Qt::AlignVCenter);
+
+			auto *v = new QVBoxLayout();
+			v->setSpacing(2);
+			r.name = new QLabel(r.frame);
+			r.name->setObjectName("name");
+			r.detail = new QLabel(r.frame);
+			r.detail->setObjectName("detail");
+			r.detail->setWordWrap(true);
+			v->addWidget(r.name);
+			v->addWidget(r.detail);
+			h->addLayout(v, 1);
+
+			sourcesBox_->addWidget(r.frame);
+			rows_.push_back(r);
+		}
+		while (rows_.size() > n) {
+			delete rows_.back().frame;
+			rows_.pop_back();
+		}
+	}
+
 	void refresh()
 	{
-		QString html;
+		struct Snap {
+			QString name;
+			QString detail;
+			int level;
+		};
+		std::vector<Snap> snaps;
 		{
 			std::lock_guard<std::mutex> lk(g_reg_mtx);
 			for (VbanSource *s : g_sources) {
 				Status st = get_status(s);
-				QString color = QString::fromLatin1(st.level == 0   ? "#2ecc40"
-								    : st.level == 1 ? "#ffb000"
-										    : "#ff4136");
-				QString name = QString::fromStdString(s->stream.empty() ? std::string("*") : s->stream);
-				QString text = QString::fromStdString(st.text);
-				html += QString::fromLatin1("<p><span style='color:") + color +
-					QString::fromLatin1(";font-size:20px'>&#9679;</span> <b>") + name.toHtmlEscaped() +
-					QString::fromLatin1("</b> &middot; UDP ") + QString::number(s->port) +
-					QString::fromLatin1("<br/>") + text.toHtmlEscaped() + QString::fromLatin1("</p>");
+				Snap sn;
+				sn.name = QString::fromStdString(s->stream.empty() ? std::string("*") : s->stream);
+				sn.detail = QString::fromUtf8("UDP %1 \xC2\xB7 %2")
+						    .arg(s->port)
+						    .arg(QString::fromStdString(st.text));
+				sn.level = st.level;
+				snaps.push_back(sn);
 			}
 		}
-		if (html.isEmpty())
-			html = QString::fromUtf8(obs_module_text("DockEmpty")).toHtmlEscaped();
-		label_->setText(html);
+
+		ensureRows(snaps.size());
+		for (size_t i = 0; i < snaps.size(); i++) {
+			Row &r = rows_[i];
+			r.name->setText(snaps[i].name);
+			r.detail->setText(snaps[i].detail);
+			if (r.level != snaps[i].level) {
+				r.level = snaps[i].level;
+				const char *color = (r.level == 0) ? "#2ecc40" : (r.level == 1) ? "#ffb000" : "#ff4136";
+				r.dot->setStyleSheet(QString("background:%1; border-radius:6px;").arg(QString::fromLatin1(color)));
+			}
+		}
+		emptyCard_->setVisible(snaps.empty());
 
 		// Estado de la actualización
 		UpdateState us = updater_state();
@@ -433,15 +570,21 @@ private:
 			text = QString::fromUtf8(obs_module_text("UpdUpToDate")).arg(v);
 			break;
 		default:
-			text = us.version.empty() ? QString() : QString::fromUtf8(obs_module_text("UpdAvailable")).arg(v);
+			text = us.version.empty() ? QString::fromUtf8(obs_module_text("UpdCurrent")).arg(QString::fromUtf8(PLUGIN_VERSION))
+						  : QString::fromUtf8(obs_module_text("UpdAvailable")).arg(v);
 			break;
 		}
 		updateLabel_->setText(text);
 	}
 
-	QLabel *label_ = nullptr;
+	QVBoxLayout *sourcesBox_ = nullptr;
+	QFrame *emptyCard_ = nullptr;
 	QLabel *updateLabel_ = nullptr;
 	QTimer *timer_ = nullptr;
+	std::vector<Row> rows_;
+	QColor lastWin_;
+	QColor lastTxt_;
+	bool applying_ = false;
 };
 
 bool g_dock_added = false;

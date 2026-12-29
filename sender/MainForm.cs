@@ -9,37 +9,46 @@ public sealed class MainForm : Form
     private readonly Settings _cfg = Settings.Load();
     private readonly VbanSender _tx = new();
 
-    private readonly ComboBox _console = new() { DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly ComboBox _driver = new() { DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly ComboBox _source = new() { DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly Button _refreshDrivers = new() { Text = "Actualizar lista", AutoSize = true };
-    private readonly Button _diag = new() { Text = "Diagnóstico ASIO", AutoSize = true };
-    private readonly Label _note = new() { AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = Color.DimGray };
-    private readonly Button _help = new() { Text = "¿Cómo asigno Main o un bus en la consola?", AutoSize = true };
-    private readonly TextBox _ip = new();
-    private readonly TextBox _name = new() { MaxLength = 16 };
-    private readonly NumericUpDown _port = new() { Minimum = 1024, Maximum = 65535 };
-    private readonly ComboBox _rate = new() { DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly CheckBox _verify = new() { Text = "Verificar emparejamiento con el plugin de OBS", AutoSize = true };
-    private readonly CheckBox _autoStream = new() { Text = "Transmitir automáticamente al abrir", AutoSize = true };
-    private readonly CheckBox _winStart = new() { Text = "Iniciar con Windows (minimizado)", AutoSize = true };
-    private readonly ProgressBar _meterL = new() { Minimum = 0, Maximum = 100 };
-    private readonly ProgressBar _meterR = new() { Minimum = 0, Maximum = 100 };
-    private readonly Led _led = new();
-    private readonly Label _pairText = new() { AutoSize = true, MaximumSize = new Size(300, 0), Text = "Detenido", Anchor = AnchorStyles.Left };
-    private readonly Button _btn = new() { Text = "Iniciar transmisión", Height = 38 };
-    private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(440, 0), Text = "Detenido" };
+    // Origen
+    private readonly ModernSelect _console = new();
+    private readonly ModernSelect _driver = new();
+    private readonly ModernSelect _source = new();
+    private readonly ThemedLabel _note = new(9f, sub: true) { MaximumSize = new Size(320, 0), Margin = new Padding(0, 0, 0, 10) };
+    private readonly ModernButton _refreshDrivers = new() { Text = "Actualizar lista" };
+    private readonly ModernButton _diag = new() { Text = "Diagnóstico ASIO" };
+    private readonly ModernButton _help = new() { Text = "¿Cómo asigno Main o un bus en la consola?" };
 
-    private readonly CheckBox _autoUpdate = new() { Text = "Instalar actualizaciones automáticamente", AutoSize = true };
-    private readonly Button _checkUpdate = new() { Text = "Buscar actualizaciones", AutoSize = true };
-    private readonly Button _installNow = new() { Text = "Actualizar ahora", AutoSize = true, Visible = false };
-    private readonly Label _updateText = new() { AutoSize = true, MaximumSize = new Size(440, 0), Text = "Versión " + Updater.CurrentText };
+    // Destino
+    private readonly ModernTextBox _ip = new();
+    private readonly ModernTextBox _name = new() { MaxLength = 16 };
+    private readonly ModernTextBox _port = new() { MaxLength = 5, DigitsOnly = true };
+    private readonly ModernSelect _rate = new();
+
+    // Opciones
+    private readonly ToggleSwitch _verify = new() { Text = "Verificar emparejamiento con OBS" };
+    private readonly ToggleSwitch _autoStream = new() { Text = "Transmitir al abrir la app" };
+    private readonly ToggleSwitch _winStart = new() { Text = "Iniciar con Windows" };
+    private readonly ToggleSwitch _autoUpdate = new() { Text = "Actualizar automáticamente" };
+
+    // Estado
+    private readonly StatusPill _pill = new();
+    private readonly ModernButton _btn = new() { Text = "Iniciar transmisión", Primary = true };
+    private readonly LevelMeter _meterL = new();
+    private readonly LevelMeter _meterR = new();
+    private readonly ThemedLabel _hint = new(9f, sub: true) { MaximumSize = new Size(320, 0), Visible = false, Margin = new Padding(0, 4, 0, 10) };
+    private readonly ThemedLabel _status = new(9f, sub: true) { MaximumSize = new Size(320, 0), Text = "Detenido", Margin = new Padding(0, 4, 0, 10) };
+
+    // Actualizaciones
+    private readonly ModernButton _checkUpdate = new() { Text = "Buscar actualizaciones" };
+    private readonly ModernButton _installNow = new() { Text = "Actualizar ahora", Primary = true, Visible = false };
+    private readonly ThemedLabel _updateText = new(9f, sub: true) { MaximumSize = new Size(480, 0), Text = "Versión " + Updater.CurrentText };
     private readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = 4000 };
     private UpdateInfo? _pending;
     private bool _firstUpdateCheck = true;
     private bool _updating;
 
     private readonly NotifyIcon _tray = new();
+    private readonly ContextMenuStrip _trayMenu = new();
     private readonly System.Windows.Forms.Timer _uiTimer = new() { Interval = 50 };
     private readonly System.Windows.Forms.Timer _retryTimer = new() { Interval = 5000 };
     private readonly Dictionary<Color, Icon> _icons = new();
@@ -53,17 +62,19 @@ public sealed class MainForm : Form
     {
         _startMinimized = startMinimized;
 
-        Text = "WiFi Audio – Consola → VBAN";
+        Text = "WiFi Audio";
+        Font = new Font("Segoe UI", 9.5f);
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScroll = true;
+        DoubleBuffered = true;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
 
         BuildLayout();
         LoadToUi();
-        ApplyPairState(PairState.Stopped);
+        ApplyThemeAll();
 
         _console.SelectedIndexChanged += (_, _) => OnConsoleChanged();
         _help.Click += (_, _) => ShowHelp();
@@ -91,10 +102,9 @@ public sealed class MainForm : Form
             if (_wantRunning && !_tx.Running && TryStart()) UpdateButton();
         };
 
-        var menu = new ContextMenuStrip();
-        menu.Items.Add("Abrir", null, (_, _) => RestoreFromTray());
-        menu.Items.Add("Salir", null, (_, _) => Close());
-        _tray.ContextMenuStrip = menu;
+        _trayMenu.Items.Add("Abrir", null, (_, _) => RestoreFromTray());
+        _trayMenu.Items.Add("Salir", null, (_, _) => Close());
+        _tray.ContextMenuStrip = _trayMenu;
         _tray.DoubleClick += (_, _) => RestoreFromTray();
 
         Resize += (_, _) =>
@@ -119,93 +129,198 @@ public sealed class MainForm : Form
             }
             if (_startMinimized) WindowState = FormWindowState.Minimized;
         };
+
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
     }
 
     // ------------------------------------------------------------------ interfaz
     private TableLayoutPanel _table = null!;
 
+    private static TableLayoutPanel Labeled(string caption, Control c)
+    {
+        var t = new TableLayoutPanel
+        {
+            ColumnCount = 1,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 0, 0, 12),
+        };
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        t.Controls.Add(new ThemedLabel(8.5f, sub: true) { Text = caption, Margin = new Padding(2, 0, 0, 4) }, 0, 0);
+        c.Dock = DockStyle.Fill;
+        c.Margin = Padding.Empty;
+        t.Controls.Add(c, 0, 1);
+        return t;
+    }
+
+    private static TableLayoutPanel TwoColumns(Control a, Control b)
+    {
+        var t = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, Margin = Padding.Empty };
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        a.Margin = new Padding(0, 0, 6, 0);
+        b.Margin = new Padding(6, 0, 0, 0);
+        t.Controls.Add(a, 0, 0);
+        t.Controls.Add(b, 1, 0);
+        return t;
+    }
+
+    private static TableLayoutPanel MeterRow(string caption, LevelMeter meter)
+    {
+        var t = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 6) };
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        t.Controls.Add(new ThemedLabel(9f, bold: true, sub: true) { Text = caption, Margin = new Padding(0, 0, 10, 0), Anchor = AnchorStyles.Left }, 0, 0);
+        meter.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        meter.Margin = Padding.Empty;
+        t.Controls.Add(meter, 1, 0);
+        return t;
+    }
+
     private void BuildLayout()
     {
-        var t = _table = new TableLayoutPanel
+        var root = _table = new TableLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Dock = DockStyle.None,
             ColumnCount = 2,
-            Padding = new Padding(12),
-            MinimumSize = new Size(470, 0),
+            Dock = DockStyle.None,
+            Padding = new Padding(22, 18, 22, 12),
         };
-        t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
-        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 372));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 372));
 
-        int row = 0;
-        void Add(string label, Control c)
-        {
-            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            t.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 5, 0, 5) }, 0, row);
-            c.Dock = (c is Label || c is Button || c is Led || c is FlowLayoutPanel) ? DockStyle.None : DockStyle.Fill;
-            c.Margin = new Padding(3, 3, 3, 3);
-            t.Controls.Add(c, 1, row);
-            row++;
-        }
-        void AddWide(Control c)
-        {
-            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            c.Margin = new Padding(3, 3, 3, 3);
-            t.Controls.Add(c, 0, row);
-            t.SetColumnSpan(c, 2);
-            row++;
-        }
+        // --- Cabecera: título y estado ---
+        var header = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 16) };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var titles = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty };
+        titles.Controls.Add(new ThemedLabel(17f, bold: true) { Text = "WiFi Audio", Margin = Padding.Empty }, 0, 0);
+        titles.Controls.Add(new ThemedLabel(9f, sub: true) { Text = "Consola Behringer → VBAN → OBS", Margin = new Padding(1, 0, 0, 0) }, 0, 1);
+        header.Controls.Add(titles, 0, 0);
+        _pill.Anchor = AnchorStyles.Right;
+        _pill.Margin = Padding.Empty;
+        header.Controls.Add(_pill, 1, 0);
+        root.Controls.Add(header, 0, 0);
+        root.SetColumnSpan(header, 2);
 
-        // --- Estado y control arriba, para que siempre se vean ---
-        var pairPanel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.LeftToRight };
-        _led.Margin = new Padding(0, 0, 8, 0);
-        pairPanel.Controls.Add(_led);
-        pairPanel.Controls.Add(_pairText);
-        Add("Emparejamiento:", pairPanel);
+        // --- Columna izquierda: transmisión y destino ---
+        var left = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0, 0, 8, 0) };
+        left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        _btn.Dock = DockStyle.Fill;
-        AddWide(_btn);
-        Add("Nivel L:", _meterL);
-        Add("Nivel R:", _meterR);
-        AddWide(_status);
+        var tx = new CardPanel("Transmisión");
+        _btn.AutoSize = false;
+        _btn.Height = 46;
+        _btn.Margin = new Padding(0, 0, 0, 12);
+        tx.AddRow(_btn);
+        tx.AddRow(MeterRow("L", _meterL));
+        tx.AddRow(MeterRow("R", _meterR));
+        tx.AddRow(_hint);
+        tx.AddRow(_status);
+        left.Controls.Add(tx, 0, 0);
 
-        // --- Consola y fuente ---
-        Add("Consola:", _console);
-        Add("Driver ASIO (PC 1):", _driver);
-        Add("Fuente a transmitir:", _source);
-        AddWide(_note);
-        var tools = new FlowLayoutPanel
-        {
-            AutoSize = true,
-            WrapContents = true,
-            FlowDirection = FlowDirection.LeftToRight,
-            MaximumSize = new Size(450, 0),
-        };
+        var dest = new CardPanel("Destino");
+        dest.AddRow(Labeled("IP de la PC con OBS", _ip));
+        dest.AddRow(Labeled("Nombre del stream", _name));
+        dest.AddRow(TwoColumns(Labeled("Puerto UDP", _port), Labeled("Frecuencia (Hz)", _rate)));
+        left.Controls.Add(dest, 0, 1);
+
+        // --- Columna derecha: origen y opciones ---
+        var right = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(8, 0, 0, 0) };
+        right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var origin = new CardPanel("Origen del audio");
+        origin.AddRow(Labeled("Consola", _console));
+        origin.AddRow(Labeled("Driver ASIO", _driver));
+        origin.AddRow(Labeled("Fuente a transmitir", _source));
+        origin.AddRow(_note);
+        var tools = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, MaximumSize = new Size(330, 0), Margin = Padding.Empty };
         tools.Controls.Add(_refreshDrivers);
         tools.Controls.Add(_diag);
         tools.Controls.Add(_help);
-        AddWide(tools);
+        origin.AddRow(tools);
+        right.Controls.Add(origin, 0, 0);
 
-        // --- Red ---
-        Add("IP de la PC de OBS:", _ip);
-        Add("Nombre del stream:", _name);
-        Add("Puerto UDP:", _port);
-        Add("Frecuencia (Hz):", _rate);
+        var options = new CardPanel("Opciones");
+        options.AddRow(_verify);
+        options.AddRow(_autoStream);
+        options.AddRow(_winStart);
+        options.AddRow(_autoUpdate);
+        right.Controls.Add(options, 0, 1);
 
-        // --- Opciones ---
-        AddWide(_verify);
-        AddWide(_autoStream);
-        AddWide(_winStart);
-        AddWide(_autoUpdate);
+        root.Controls.Add(left, 0, 1);
+        root.Controls.Add(right, 1, 1);
 
-        var updRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, MaximumSize = new Size(450, 0) };
-        updRow.Controls.Add(_checkUpdate);
-        updRow.Controls.Add(_installNow);
-        AddWide(updRow);
-        AddWide(_updateText);
+        // --- Pie: versión y actualizaciones ---
+        var footer = new TableLayoutPanel { ColumnCount = 3, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 0) };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _updateText.Anchor = AnchorStyles.Left;
+        footer.Controls.Add(_updateText, 0, 0);
+        _checkUpdate.Margin = new Padding(0, 0, 8, 0);
+        _installNow.Margin = Padding.Empty;
+        footer.Controls.Add(_checkUpdate, 1, 0);
+        footer.Controls.Add(_installNow, 2, 0);
+        root.Controls.Add(footer, 0, 2);
+        root.SetColumnSpan(footer, 2);
 
-        Controls.Add(t);
+        Controls.Add(root);
+    }
+
+    // ------------------------------------------------------------------ tema
+    private void ApplyThemeAll()
+    {
+        BackColor = Theme.Back;
+        ForeColor = Theme.Text;
+        _table.BackColor = Theme.Back;
+        ApplyThemeTo(this);
+        _trayMenu.Renderer = new ThemedRenderer();
+        _trayMenu.BackColor = Theme.Surface;
+        _trayMenu.ForeColor = Theme.Text;
+        foreach (ToolStripItem item in _trayMenu.Items) { item.ForeColor = Theme.Text; item.BackColor = Theme.Surface; }
+        if (IsHandleCreated) Theme.ApplyToWindow(Handle);
+        _shownState = null;
+        ApplyPairState(_tx.Pairing);
+        Invalidate(true);
+    }
+
+    private static void ApplyThemeTo(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (c is IThemed themed) themed.ApplyTheme();
+            else if (c is Panel || c is TableLayoutPanel || c is FlowLayoutPanel) c.BackColor = Theme.SurfaceFor(c);
+            if (c.HasChildren) ApplyThemeTo(c);
+        }
+    }
+
+    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category != UserPreferenceCategory.General &&
+            e.Category != UserPreferenceCategory.Color &&
+            e.Category != UserPreferenceCategory.VisualStyle) return;
+        if (!IsHandleCreated || IsDisposed) return;
+        BeginInvoke(new Action(() =>
+        {
+            Theme.Refresh();
+            ApplyThemeAll();
+        }));
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Theme.ApplyToWindow(Handle);
     }
 
     /// <summary>Ajusta la ventana al contenido y a la pantalla; si no cabe, aparece barra de desplazamiento.</summary>
@@ -255,7 +370,7 @@ public sealed class MainForm : Form
 
         _ip.Text = _cfg.TargetIp;
         _name.Text = _cfg.StreamName;
-        _port.Value = Math.Clamp(_cfg.Port, 1024, 65535);
+        _port.Text = Math.Clamp(_cfg.Port, 1024, 65535).ToString();
         _rate.Items.AddRange(new object[] { "44100", "48000" });
         _rate.SelectedItem = _cfg.SampleRate == 44100 ? "44100" : "48000";
         _verify.Checked = _cfg.VerifyPairing;
@@ -345,7 +460,9 @@ public sealed class MainForm : Form
         if (_source.SelectedItem is SourceOption so) _cfg.FirstChannel = so.FirstChannel;
         _cfg.TargetIp = _ip.Text.Trim();
         _cfg.StreamName = string.IsNullOrWhiteSpace(_name.Text) ? "XR18LR" : _name.Text.Trim();
-        _cfg.Port = (int)_port.Value;
+        int port = int.TryParse(_port.Text, out var p2) ? Math.Clamp(p2, 1024, 65535) : 6980;
+        _port.Text = port.ToString();
+        _cfg.Port = port;
         _cfg.SampleRate = int.Parse((string)(_rate.SelectedItem ?? "48000"));
         _cfg.VerifyPairing = _verify.Checked;
         _cfg.AutoStream = _autoStream.Checked;
@@ -388,8 +505,14 @@ public sealed class MainForm : Form
         }
     }
 
-    private void UpdateButton() =>
-        _btn.Text = (_tx.Running || _wantRunning) ? "Detener transmisión" : "Iniciar transmisión";
+    private void UpdateButton()
+    {
+        bool on = _tx.Running || _wantRunning;
+        _btn.Text = on ? "Detener transmisión" : "Iniciar transmisión";
+        _btn.Danger = on;
+        _btn.Primary = !on;
+        _btn.Invalidate();
+    }
 
     private void OnUiTick()
     {
@@ -417,26 +540,24 @@ public sealed class MainForm : Form
         return (int)Math.Clamp((db + 60) / 60 * 100, 0, 100);
     }
 
-    // ------------------------------------------------------------------ luz de emparejamiento
-    private static readonly Color Green = Color.FromArgb(46, 204, 64);
-    private static readonly Color Red = Color.FromArgb(255, 65, 54);
-    private static readonly Color Amber = Color.FromArgb(255, 176, 0);
-
+    // ------------------------------------------------------------------ estado de emparejamiento
     private void ApplyPairState(PairState st)
     {
         if (_shownState == st) return;
         _shownState = st;
 
-        (Color color, string text) = st switch
+        (Color color, string text, string hint) = st switch
         {
-            PairState.Paired => (Green, $"Emparejado con OBS ({_cfg.TargetIp})"),
-            PairState.Lost => (Red, "Sin conexión con OBS (¿plugin activo, IP/puerto/nombre correctos?)"),
-            PairState.Searching => (Amber, "Buscando el plugin de OBS…"),
-            PairState.Unverified => (Color.Gray, "Transmitiendo (emparejamiento no verificado)"),
-            _ => (Color.Gray, "Detenido"),
+            PairState.Paired => (Theme.Success, $"Emparejado con OBS · {_cfg.TargetIp}", ""),
+            PairState.Lost => (Theme.Danger, "Sin conexión con OBS",
+                "Revisa que OBS esté abierto con el plugin activo y que la IP, el puerto y el nombre del stream coincidan."),
+            PairState.Searching => (Theme.Warning, "Buscando OBS…", ""),
+            PairState.Unverified => (Theme.SubText, "Transmitiendo · sin verificar", ""),
+            _ => (Theme.SubText, "Detenido", ""),
         };
-        _led.LedColor = color;
-        _pairText.Text = text;
+        _pill.SetState(color, text);
+        _hint.Text = hint;
+        _hint.Visible = hint.Length > 0;
 
         var icon = IconFor(color);
         Icon = icon;
@@ -551,6 +672,7 @@ public sealed class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         _uiTimer.Stop();
         _retryTimer.Stop();
         _updateTimer.Stop();
